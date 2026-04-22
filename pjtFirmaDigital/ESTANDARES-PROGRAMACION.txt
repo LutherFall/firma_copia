@@ -1,0 +1,68 @@
+﻿# Estándares de Programación y Desarrollo (ET-003)
+
+[cite_start]Este documento detalla las normas técnicas para la codificación, nomenclatura y documentación de sistemas[cite: 36].
+
+---
+
+## 1. Estándares de Base de Datos (SQL Server)
+
+### Normas de Nomenclatura General
+* [cite_start]**PascalCase:** La primera letra de cada palabra en el nombre de un objeto debe ser mayúscula[cite: 89].
+* [cite_start]**Sin Espacios:** No se permiten espacios en blanco en los identificadores[cite: 88].
+* [cite_start]**Singular:** Los nombres de las tablas deben definirse en singular[cite: 93].
+* [cite_start]**Variables:** Deben iniciar siempre con el símbolo `@`[cite: 83].
+* [cite_start]**Objetos Temporales:** Usar `#` para locales y `##` para globales (máximo 13 caracteres)[cite: 84, 86].
+
+### Nomenclatura de Objetos
+| Objeto | Prefijo / Estructura | Ejemplo |
+| :--- | :--- | :--- |
+| **Tabla** | [cite_start]`Nemónico_NombreTabla` [cite: 93] | `CAJ_Ingreso` [cite: 106] |
+| **PK** | [cite_start]`pk_NombreTabla` [cite: 107, 108] | [cite_start]`pk_OrdenCompra` [cite: 108] |
+| **FK** | [cite_start]`fk_Origen_Referenciada` [cite: 108] | [cite_start]`fk_OrdenCompra_Detalle` [cite: 108] |
+| **Vista** | [cite_start]`Nemónico_VW_Nombre` [cite: 122] | [cite_start]`COM_VW_OrdenCompra` [cite: 122] |
+| **Trigger** | [cite_start]`TR_NombreTabla_Tipo` [cite: 150] | [cite_start]`TR_Nandina_IU` [cite: 150] |
+| **Función** | [cite_start]`FUN_Nombre` [cite: 157, 158] | `FUN_TelefonoPersona` [cite: 158] |
+
+### Stored Procedures
+[cite_start]**Estructura:** `Módulo_Acción_Nombre_Tipo` [cite: 138]
+* [cite_start]**Acciones:** `I` (Insert), `U` (Update), `D` (Delete), `S` (Select), `XS` (Select Complejo)[cite: 138].
+* [cite_start]**Parámetros:** Deben tener el mismo nombre que los campos, precedidos por `@`[cite: 138].
+* [cite_start]**Ejemplo:** `PEC_I_Pecosa`[cite: 138].
+
+---
+
+## 2. Estándares de Programación (Visual Basic / .NET)
+
+### Prefijos de Archivos y Clases
+* [cite_start]**pjt:** Proyecto (ej. `pjtCompras`)[cite: 282].
+* [cite_start]**frm:** Formulario (ej. `frmLogin`)[cite: 282].
+* [cite_start]**mod:** Módulo[cite: 282].
+* [cite_start]**cls:** Clase (ej. `clsUsuario`)[cite: 282].
+
+### [cite_start]Variables por Tipo de Dato [cite: 284, 286]
+| Tipo | Prefijo | Tipo | Prefijo |
+| :--- | :--- | :--- | :--- |
+| **Integer** | `Int` | **String** | `Str` |
+| **Boolean** | `Bln` | **Date** | `Dat` |
+| **Double** | `Dbl` | **Object** | `Obj` |
+| **Long** | `Lng` | **Recordset** | `Rs` |
+
+### [cite_start]Controles de Interfaz [cite: 287]
+* **Txt:** TextBox
+* **Cmd:** CommandButton / Button
+* **Cbx:** ComboBox
+* **Grd:** Grillas / DataGridView
+* **Lbl:** Label
+* **Chk:** CheckBox
+
+### [cite_start]Comentarios Obligatorios en Código [cite: 282, 283]
+Cada programa o clase debe iniciar con el siguiente bloque de comentarios:
+```vb
+' NOMBRE DEL PROGRAMA: [Nombre]
+' DESCRIPCIÓN: [Breve descripción de la funcionalidad]
+' FECHA DESARROLLO: [dd/mm/yyyy]
+' DESARROLLADOR: [Nombre]
+' FECHA MANTENIMIENTO: [Fecha]
+' PERSONA REALIZÓ: [Nombre]
+' SOLICITUD MANTENIMIENTO: [Nro Solicitud]
+' DESCRIPCIÓN MANTENIMIENTO: [Cambios realizados]

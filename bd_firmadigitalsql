@@ -1,0 +1,394 @@
+-- =============================================================================
+-- CREACION DE LA BASE DE DATOS - FIRMA DIGITAL
+-- =============================================================================
+USE master;
+GO
+IF EXISTS (SELECT name FROM sys.databases WHERE name = N'FirmaDigital')
+BEGIN
+    ALTER DATABASE FirmaDigital SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE FirmaDigital;
+END
+GO
+CREATE DATABASE FirmaDigital
+    COLLATE Modern_Spanish_CI_AS;
+GO
+USE FirmaDigital;
+GO
+-- =============================================================================
+-- BASE DE DATOS PRINCIPAL: FirmaDigital
+-- =============================================================================
+USE FirmaDigital;
+GO
+-- =============================================================================
+-- 3.2. TABLA MAESTRO (catalogo generico)
+--      Almacena todos los valores parametrizables del sistema.
+--      Siguiendo recomendacion de ZOFRATACNA y estandar ET-003.
+--      Tipos disponibles:
+--        ESTADO_DOC   -> Estados del ciclo de vida del documento
+--        ROL_FIRMANTE -> Roles del firmante segun REFIRMA
+--        ESTADO_FIRMA -> Estado de cada firma individual
+--        TIPO_DOC     -> Tipos de documento institucional
+-- =============================================================================
+CREATE TABLE FIR_Maestro
+(
+    IDMaestro   INT             IDENTITY(1,1)   NOT NULL,
+    Tipo        VARCHAR(50)                     NOT NULL,
+    Codigo      VARCHAR(20)                     NOT NULL,
+    Descripcion VARCHAR(100)                    NOT NULL,
+    Orden       INT             DEFAULT 0       NOT NULL,
+    Activo      BIT             DEFAULT 1       NOT NULL,
+    -- Pistas de auditoria (ET-003 Seccion 8)
+    IDUsuarioCreador    VARCHAR(15)             NOT NULL,
+    FechaCreacion       SMALLDATETIME           NOT NULL,
+    IDUsuarioModificador VARCHAR(15)                NULL,
+    FechaModificacion   SMALLDATETIME               NULL,
+    CONSTRAINT PK_FIR_Maestro   PRIMARY KEY (IDMaestro),
+    CONSTRAINT UQ_FIR_Maestro   UNIQUE (Tipo, Codigo)
+);
+GO
+-- Datos iniciales del catalogo
+INSERT INTO FIR_Maestro (Tipo, Codigo, Descripcion, Orden, IDUsuarioCreador, FechaCreacion)
+VALUES
+    -- Estados del Documento (RF-16: Visualizar Estado en tiempo real)
+    ('ESTADO_DOC', 'BOR',  'Borrador',                 1, 'SISTEMA', GETDATE()),
+    ('ESTADO_DOC', 'REV',  'En Revision',              2, 'SISTEMA', GETDATE()),
+    ('ESTADO_DOC', 'OBS',  'Observado',                3, ' ', GETDATE()),
+    ('ESTADO_DOC', 'APR',  'Aprobado para Firma',      4, 'SISTEMA', GETDATE()),
+    ('ESTADO_DOC', 'FIR',  'Firmando',                 5, 'SISTEMA', GETDATE()),
+    ('ESTADO_DOC', 'FCOM', 'Firmado Completamente',    6, 'SISTEMA', GETDATE()),
+    -- Roles del firmante segun REFIRMA/Firma Peru (RF-04, RF-13)
+    ('ROL_FIRMANTE', 'AUT', 'Autor',        1, 'SISTEMA', GETDATE()),
+    ('ROL_FIRMANTE', 'CON', 'Conformidad',  2, 'SISTEMA', GETDATE()),
+    ('ROL_FIRMANTE', 'VB',  'Visto Bueno',  3, 'SISTEMA', GETDATE()),
+    -- Estado de cada firma individual (RF-13: Validar firma digital)
+    ('ESTADO_FIRMA', 'PEN', 'Pendiente',    1, 'SISTEMA', GETDATE()),
+    ('ESTADO_FIRMA', 'FIR', 'Firmado',      2, 'SISTEMA', GETDATE()),
+    ('ESTADO_FIRMA', 'OBS', 'Observado',    3, 'SISTEMA', GETDATE()),
+    -- Tipos de documento institucional (RF-02: Registrar Metadatos)
+    ('TIPO_DOC', 'RES',  'Resolucion',              1, 'SISTEMA', GETDATE()),
+    ('TIPO_DOC', 'ACT',  'Acta',                    2, 'SISTEMA', GETDATE()),
+    ('TIPO_DOC', 'PLAN', 'Plan',                    3, 'SISTEMA', GETDATE()),
+    ('TIPO_DOC', 'PROC', 'Procedimiento',           4, 'SISTEMA', GETDATE()),
+    ('TIPO_DOC', 'INS',  'Instructivo',             5, 'SISTEMA', GETDATE()),
+    ('TIPO_DOC', 'FOR',  'Formato',                 6, 'SISTEMA', GETDATE()),
+    ('TIPO_DOC', 'ET',   'Especificacion Tecnica',  7, 'SISTEMA', GETDATE()),
+    ('TIPO_DOC', 'OTR',  'Otro Documento Gestion',  8, 'SISTEMA', GETDATE()),
+    -- Resultado de revision (RF-07: Registrar observacion o conformidad)
+    ('RESULTADO_REV', 'CON', 'Conformidad',  1, 'SISTEMA', GETDATE()),
+    ('RESULTADO_REV', 'OBS', 'Observacion',  2, 'SISTEMA', GETDATE()),
+    -- Roles del sistema (mapeo con IdRol de ADM_Empleado)
+    ('ROL_SISTEMA', 'ADM', 'Administrador',             1, 'SISTEMA', GETDATE()),
+    ('ROL_SISTEMA', 'REG', 'Registrador de Documentos', 2, 'SISTEMA', GETDATE()),
+    ('ROL_SISTEMA', 'REV', 'Revisor',                   3, 'SISTEMA', GETDATE()),
+    ('ROL_SISTEMA', 'FIR', 'Firmador',                  4, 'SISTEMA', GETDATE()),
+    -- Areas destino agregadas de acuerdo al estandar / maestro
+    ('AREA_DESTINO', 'GG', 'Gerencia General', 1, 'SISTEMA', GETDATE()),
+    ('AREA_DESTINO', 'OP', 'Sub Gerencia de Operaciones', 2, 'SISTEMA', GETDATE()),
+    ('AREA_DESTINO', 'TI', 'Oficina de Tecnologías', 3, 'SISTEMA', GETDATE()),
+    ('AREA_DESTINO', 'RH', 'Recursos Humanos', 4, 'SISTEMA', GETDATE()),
+    ('AREA_DESTINO', 'A', 'Administración', 5, 'SISTEMA', GETDATE());
+GO
+-- =============================================================================
+-- 3.4. TABLA: FIR_Documento
+--      Entidad central del sistema. Almacena el ciclo de vida completo
+--      del documento (RF-01, RF-02, RF-14, RF-16).
+-- =============================================================================
+CREATE TABLE FIR_Documento
+(
+    IDDocumento         INT             IDENTITY(1,1)   NOT NULL,
+    CodigoDocumento     VARCHAR(30)                     NOT NULL,  -- Numero/codigo institucional
+    Asunto              VARCHAR(500)                    NOT NULL,  -- RF-02
+    IDTipoDoc           INT                             NOT NULL,  -- FK -> FIR_Maestro (TIPO_DOC)
+    AreaResponsable     VARCHAR(200)                    NOT NULL,  -- RF-02
+    FechaDocumento      SMALLDATETIME                   NOT NULL,  -- Fecha de creacion del doc
+    IDEstado            INT                             NOT NULL,  -- FK -> FIR_Maestro (ESTADO_DOC)
+    -- RutaArchivoPDF      VARCHAR(500)                    NOT NULL,  -- Ruta fisica del PDF base
+    -- NombreArchivo       VARCHAR(255)                    NOT NULL,  -- Nombre original del archivo
+    -- RutaArchivoPDFFinal VARCHAR(500)                        NULL,  -- PDF final con todas las firmas
+    Version             INT             DEFAULT 1       NOT NULL,  -- Control de versiones (RF-09)
+    FechaAprobacion     SMALLDATETIME                       NULL,  -- Cuando pasa a APR
+    FechaFirmadoFinal   SMALLDATETIME                       NULL,  -- Cuando llega a FCOM
+    LoginRegistrador    VARCHAR(50)                     NOT NULL,  -- FK -> VW_EmpleadosActivos
+    -- Pistas de auditoria (ET-003 Seccion 8)
+    IDUsuarioCreador    VARCHAR(15)                     NOT NULL,
+    FechaCreacion       SMALLDATETIME                   NOT NULL,
+    IDUsuarioModificador VARCHAR(15)                        NULL,
+    FechaModificacion   SMALLDATETIME                       NULL,
+    CONSTRAINT PK_FIR_Documento PRIMARY KEY (IDDocumento),
+    CONSTRAINT FK_FIR_Documento_TipoDoc FOREIGN KEY (IDTipoDoc)
+        REFERENCES FIR_Maestro (IDMaestro),
+    CONSTRAINT FK_FIR_Documento_Estado FOREIGN KEY (IDEstado)
+        REFERENCES FIR_Maestro (IDMaestro)
+);
+GO
+-- Indice para busqueda por estado (bandeja de trabajo - RF-06)
+CREATE INDEX ID_FIR_Documento_Estado
+    ON FIR_Documento (IDEstado);
+GO
+-- Indice para busqueda por registrador
+CREATE INDEX ID_FIR_Documento_LoginRegistrador
+    ON FIR_Documento (LoginRegistrador);
+GO
+-- Indice unico sobre CodigoDocumento
+CREATE UNIQUE INDEX IC_FIR_Documento_Codigo
+    ON FIR_Documento (CodigoDocumento);
+GO
+-- =============================================================================
+-- 3.4. TABLA: FIR_DocumentoArchivo
+CREATE TABLE FIR_DocumentoArchivo
+(
+    IDArchivo           INT             IDENTITY(1,1)   NOT NULL,
+    IDDocumento         INT                             NOT NULL,  -- FK -> FIR_Documento
+    IDTipoArchivo       INT                             NOT NULL,  -- FK -> FIR_Maestro (TIPO_ARCHIVO)
+    Version             INT             DEFAULT 1       NOT NULL,  -- RF-09 control de versiones
+    NombreArchivo       VARCHAR(255)                    NOT NULL,  -- Nombre original subido
+    ContenidoPDF        VARBINARY(MAX)                  NOT NULL,  -- El binario PDF
+    TamañoBytes         BIGINT                          NOT NULL,  -- Tamaño en bytes
+    HashSHA256          CHAR(64)                        NOT NULL,  -- Integridad (no repudio)
+    TipoMime            VARCHAR(50)     DEFAULT 'application/pdf' NOT NULL,
+    Activo              BIT             DEFAULT 1       NOT NULL,  -- Version vigente o historica
+    -- Pistas de auditoria (ET-003 Seccion 8)
+    IDUsuarioCreador    VARCHAR(15)                     NOT NULL,
+    FechaCreacion       SMALLDATETIME                   NOT NULL,
+    IDUsuarioModificador VARCHAR(15)                        NULL,
+    FechaModificacion   SMALLDATETIME                       NULL,
+    CONSTRAINT PK_FIR_DocumentoArchivo PRIMARY KEY (IDArchivo),
+    CONSTRAINT FK_FIR_DocumentoArchivo_Documento FOREIGN KEY (IDDocumento)
+        REFERENCES FIR_Documento (IDDocumento),
+    CONSTRAINT FK_FIR_DocumentoArchivo_TipoArchivo FOREIGN KEY (IDTipoArchivo)
+        REFERENCES FIR_Maestro (IDMaestro)
+);
+GO
+
+-- =============================================================================
+-- 3.5. TABLA: FIR_DocumentoAuditoria
+--      Tabla de auditoria para cambios criticos en FIR_Documento.
+--      Segun ET-003 Seccion 8: tablas criticas llevan tabla de auditoria
+--      con sufijo "Auditoria".
+-- =============================================================================
+CREATE TABLE FIR_DocumentoAuditoria
+(
+    IDDocumentoAuditoria    INT         IDENTITY(1,1)   NOT NULL,
+    IDDocumento             INT                         NOT NULL,
+    -- Campos de la tabla original relevantes para auditoria
+    IDEstadoAnterior        INT                             NULL,
+    IDEstadoNuevo           INT                             NULL,
+    Version                 INT                             NULL,
+    RutaArchivoPDF          VARCHAR(500)                    NULL,
+    -- Campos de auditoria extendida (ET-003 Seccion 8)
+    TipoOperacion           CHAR(1)                     NOT NULL,  -- M=Modificacion, E=Eliminacion
+    IDUsuario               VARCHAR(15)                 NOT NULL,
+    IDEquipo                VARCHAR(50)                     NULL,
+    FechaCambio             SMALLDATETIME               NOT NULL,
+    DetalleOperacion        VARCHAR(500)                    NULL,
+    CONSTRAINT PK_FIR_DocumentoAuditoria PRIMARY KEY (IDDocumentoAuditoria),
+    CONSTRAINT FK_FIR_DocumentoAuditoria_Doc FOREIGN KEY (IDDocumento)
+        REFERENCES FIR_Documento (IDDocumento)
+);
+GO
+-- =============================================================================
+-- 3.6. TABLA: FIR_Revisor
+--      Lista de revisores asignados a un documento (RF-03, RF-07).
+--      La revision es SIMULTANEA e INDEPENDIENTE por cada revisor.
+-- =============================================================================
+CREATE TABLE FIR_Revisor
+(
+    IDRevisor           INT             IDENTITY(1,1)   NOT NULL,
+    IDDocumento         INT                             NOT NULL,  -- FK -> FIR_Documento
+    LoginRevisor        VARCHAR(50)                     NOT NULL,  -- FK -> VW_EmpleadosActivos
+    NombreRevisor       VARCHAR(200)                    NOT NULL,  -- Desnormalizado para historial
+    EmailRevisor        VARCHAR(150)                    NOT NULL,  -- Para notificaciones RF-05
+    PlazoDias           INT                             NOT NULL,  -- Plazo maximo en dias (RF-03)
+    FechaLimite         SMALLDATETIME                   NOT NULL,  -- FechaCreacion + PlazoDias
+    IDResultado         INT                                 NULL,  -- FK -> FIR_Maestro (RESULTADO_REV)
+    ComentarioTecnico   VARCHAR(2000)                       NULL,  -- Observacion o conformidad
+    FechaResultado      SMALLDATETIME                       NULL,  -- Cuando registro su resultado
+    -- Pistas de auditoria (ET-003 Seccion 8)
+    IDUsuarioCreador    VARCHAR(15)                     NOT NULL,
+    FechaCreacion       SMALLDATETIME                   NOT NULL,
+    IDUsuarioModificador VARCHAR(15)                        NULL,
+    FechaModificacion   SMALLDATETIME                       NULL,
+    CONSTRAINT PK_FIR_Revisor  PRIMARY KEY (IDRevisor),
+    CONSTRAINT FK_FIR_Revisor_Doc FOREIGN KEY (IDDocumento)
+        REFERENCES FIR_Documento (IDDocumento),
+    CONSTRAINT FK_FIR_Revisor_Resultado FOREIGN KEY (IDResultado)
+        REFERENCES FIR_Maestro (IDMaestro),
+    -- Un mismo empleado no puede ser revisor dos veces en el mismo documento
+    CONSTRAINT UQ_FIR_Revisor_DocLogin UNIQUE (IDDocumento, LoginRevisor)
+);
+GO
+-- Indice para busqueda por revisor (bandeja de trabajo - RF-06)
+CREATE INDEX ID_FIR_Revisor_Login
+    ON FIR_Revisor (LoginRevisor);
+GO
+-- Indice para busqueda de revisiones vencidas (RF-08)
+CREATE INDEX ID_FIR_Revisor_FechaLimite
+    ON FIR_Revisor (FechaLimite)
+    WHERE IDResultado IS NULL;
+GO
+-- =============================================================================
+-- 3.7. TABLA: FIR_Firmante
+--      Lista ordenada de firmantes del documento (RF-04).
+--      El orden es FIJO e INALTERABLE durante el proceso (RN-04).
+-- =============================================================================
+CREATE TABLE FIR_Firmante
+(
+    IDFirmante          INT             IDENTITY(1,1)   NOT NULL,
+    IDDocumento         INT                             NOT NULL,  -- FK -> FIR_Documento
+    OrdenSecuencial     INT                             NOT NULL,  -- Orden de firma (1, 2, 3...)
+    LoginFirmante       VARCHAR(50)                     NOT NULL,  -- FK -> VW_EmpleadosActivos
+    NombreFirmante      VARCHAR(200)                    NOT NULL,  -- Desnormalizado para historial
+    EmailFirmante       VARCHAR(150)                    NOT NULL,  -- Para notificaciones RF-12
+    IDRolFirmante       INT                             NOT NULL,  -- FK -> FIR_Maestro (ROL_FIRMANTE)
+    IDEstadoFirma       INT                             NOT NULL,  -- FK -> FIR_Maestro (ESTADO_FIRMA)
+    FechaFirma          SMALLDATETIME                       NULL,  -- Cuando ejecuto la firma
+    SelloCriptografico  VARBINARY(MAX)                      NULL,  -- Datos tecnicos de la firma PKI
+    FirmaValidada       BIT             DEFAULT 0       NOT NULL,  -- Resultado de validacion PKI
+    DetalleValidacion   VARCHAR(500)                        NULL,  -- Mensaje del motor ReFirma/FirmaPerú
+    ComentarioObservacion VARCHAR(1000)                       NULL,  -- Observacion si el firmante decide no firmar
+    -- Pistas de auditoria (ET-003 Seccion 8)
+    IDUsuarioCreador    VARCHAR(15)                     NOT NULL,
+    FechaCreacion       SMALLDATETIME                   NOT NULL,
+    IDUsuarioModificador VARCHAR(15)                        NULL,
+    FechaModificacion   SMALLDATETIME                       NULL,
+    CONSTRAINT PK_FIR_Firmante PRIMARY KEY (IDFirmante),
+    CONSTRAINT FK_FIR_Firmante_Doc FOREIGN KEY (IDDocumento)
+        REFERENCES FIR_Documento (IDDocumento),
+    CONSTRAINT FK_FIR_Firmante_Rol FOREIGN KEY (IDRolFirmante)
+        REFERENCES FIR_Maestro (IDMaestro),
+    CONSTRAINT FK_FIR_Firmante_Estado FOREIGN KEY (IDEstadoFirma)
+        REFERENCES FIR_Maestro (IDMaestro),
+    -- No puede haber dos firmantes con el mismo orden en el mismo documento
+    CONSTRAINT UQ_FIR_Firmante_DocOrden UNIQUE (IDDocumento, OrdenSecuencial),
+    -- Un mismo empleado no puede aparecer dos veces en la cadena del mismo documento
+    CONSTRAINT UQ_FIR_Firmante_DocLogin UNIQUE (IDDocumento, LoginFirmante)
+);
+GO
+-- Indice para consulta del firmante en turno (RF-12, RF-16)
+CREATE INDEX ID_FIR_Firmante_DocOrden
+    ON FIR_Firmante (IDDocumento, OrdenSecuencial);
+GO
+-- Indice para bandeja de pendientes de firma (RF-06)
+CREATE INDEX ID_FIR_Firmante_Login
+    ON FIR_Firmante (LoginFirmante);
+GO
+-- =============================================================================
+-- 3.8. TABLA: FIR_Historial
+--      Registro INALTERABLE de todos los eventos del sistema (RF-15).
+--      Implementa las pistas de auditoria completas segun ET-003 Seccion 8.
+--      Nunca se actualiza ni elimina, solo se inserta.
+-- =============================================================================
+CREATE TABLE FIR_Historial
+(
+    IDHistorial         INT             IDENTITY(1,1)   NOT NULL,
+    IDDocumento         INT                             NOT NULL,  -- FK -> FIR_Documento
+    TipoEvento          VARCHAR(50)                     NOT NULL,  -- Codigo del tipo de evento
+    DescripcionEvento   VARCHAR(500)                    NOT NULL,  -- Descripcion legible del evento
+    LoginUsuario        VARCHAR(50)                     NOT NULL,  -- Quien ejecuto la accion
+    NombreUsuario       VARCHAR(200)                    NOT NULL,  -- Desnormalizado para permanencia
+    IDEquipo            VARCHAR(50)                         NULL,  -- IP o nombre del equipo
+    FechaHora           SMALLDATETIME                   NOT NULL,  -- Fecha y hora exacta del evento
+    EstadoAnterior      VARCHAR(20)                         NULL,  -- Codigo del estado previo
+    EstadoNuevo         VARCHAR(20)                         NULL,  -- Codigo del nuevo estado
+    DatoAdicional       VARCHAR(1000)                       NULL,  -- JSON o texto con datos extra
+    CONSTRAINT PK_FIR_Historial PRIMARY KEY (IDHistorial),
+    CONSTRAINT FK_FIR_Historial_Doc FOREIGN KEY (IDDocumento)
+        REFERENCES FIR_Documento (IDDocumento)
+);
+GO
+-- Indice para consulta cronologica del historial por documento (RF-15)
+CREATE INDEX ID_FIR_Historial_DocFecha
+    ON FIR_Historial (IDDocumento, FechaHora);
+GO
+-- =============================================================================
+-- 3.9. TABLA: FIR_AlertaPlazo
+--      Registro de alertas por vencimiento de plazos de revision (RF-08).
+--      Controla que la alerta se muestre una sola vez por sesion hasta
+--      que el revisor complete su evaluacion.
+-- =============================================================================
+CREATE TABLE FIR_AlertaPlazo
+(
+    IDAlerta            INT             IDENTITY(1,1)   NOT NULL,
+    IDRevisor           INT                             NOT NULL,  -- FK -> FIR_Revisor
+    LoginRevisor        VARCHAR(50)                     NOT NULL,  -- Para busqueda rapida al login
+    FechaHoraMostrada   SMALLDATETIME                   NOT NULL,  -- Cuando se mostro la alerta
+    Leida               BIT             DEFAULT 0       NOT NULL,  -- Si el usuario la cierra
+    -- Pistas de auditoria (ET-003 Seccion 8)
+    IDUsuarioCreador    VARCHAR(15)                     NOT NULL,
+    FechaCreacion       SMALLDATETIME                   NOT NULL,
+    IDUsuarioModificador VARCHAR(15)                        NULL,
+    FechaModificacion   SMALLDATETIME                       NULL,
+    CONSTRAINT PK_FIR_AlertaPlazo PRIMARY KEY (IDAlerta),
+    CONSTRAINT FK_FIR_AlertaPlazo_Revisor FOREIGN KEY (IDRevisor)
+        REFERENCES FIR_Revisor (IDRevisor)
+);
+GO
+-- Indice para busqueda de alertas pendientes al iniciar sesion (RF-08)
+CREATE INDEX ID_FIR_AlertaPlazo_Login
+    ON FIR_AlertaPlazo (LoginRevisor, Leida);
+GO
+-- =============================================================================
+-- 3.10. TABLA: FIR_NotificacionEnviada
+--       Registro de todas las notificaciones por correo enviadas (RF-05, RF-12).
+--       Permite auditar envios y evitar duplicados.
+-- =============================================================================
+CREATE TABLE FIR_NotificacionEnviada
+(
+    IDNotificacion      INT             IDENTITY(1,1)   NOT NULL,
+    IDDocumento         INT                             NOT NULL,  -- FK -> FIR_Documento
+    TipoNotificacion    VARCHAR(50)                     NOT NULL,  -- REVISION_NUEVA, FIRMA_TURNO, etc.
+    EmailDestino        VARCHAR(150)                    NOT NULL,
+    LoginDestino        VARCHAR(50)                     NOT NULL,
+    Asunto              VARCHAR(255)                    NOT NULL,
+    FechaHoraEnvio      SMALLDATETIME                   NOT NULL,
+    EnviadoExitoso      BIT             DEFAULT 0       NOT NULL,
+    MensajeError        VARCHAR(500)                        NULL,  -- Detalle si fallo el envio
+    -- Pistas de auditoria (ET-003 Seccion 8)
+    IDUsuarioCreador    VARCHAR(15)                     NOT NULL,
+    FechaCreacion       SMALLDATETIME                   NOT NULL,
+    IDUsuarioModificador VARCHAR(15)                        NULL,
+    FechaModificacion   SMALLDATETIME                       NULL,
+    CONSTRAINT PK_FIR_NotificacionEnviada PRIMARY KEY (IDNotificacion),
+    CONSTRAINT FK_FIR_NotificacionEnviada_Doc FOREIGN KEY (IDDocumento)
+        REFERENCES FIR_Documento (IDDocumento)
+);
+GO
+-- Indice para auditoria de notificaciones por documento
+CREATE INDEX ID_FIR_NotificacionEnviada_Doc
+    ON FIR_NotificacionEnviada (IDDocumento, TipoNotificacion);
+GO
+-- =============================================================================
+-- 3.11. TABLA: FIR_SesionUsuario
+--       Registro de sesiones activas (RF-17: Control de acceso por roles SAS).
+--       Simula la sesion Session("strUsuario") indicada por ZOFRATACNA.
+--       Almacena el LoginUsuario seleccionado para toda la sesion.
+-- =============================================================================
+CREATE TABLE FIR_SesionUsuario
+(
+    IDSesion            INT             IDENTITY(1,1)   NOT NULL,
+    TokenSesion         VARCHAR(100)                    NOT NULL,  -- GUID unico de sesion
+    LoginUsuario        VARCHAR(50)                     NOT NULL,  -- Session("strUsuario")
+    NombreCompleto      VARCHAR(200)                    NOT NULL,
+    EmailUsuario        VARCHAR(150)                    NOT NULL,
+    IDRolSistema        INT                             NOT NULL,  -- FK -> FIR_Maestro (ROL_SISTEMA)
+    FechaInicio         SMALLDATETIME                   NOT NULL,
+    FechaUltimaActividad SMALLDATETIME                  NOT NULL,
+    FechaExpiracion     SMALLDATETIME                   NOT NULL,
+    Activa              BIT             DEFAULT 1       NOT NULL,
+    IPEquipo            VARCHAR(50)                         NULL,
+    -- Pistas de auditoria (ET-003 Seccion 8)
+    IDUsuarioCreador    VARCHAR(15)                     NOT NULL,
+    FechaCreacion       SMALLDATETIME                   NOT NULL,
+    IDUsuarioModificador VARCHAR(15)                        NULL,
+    FechaModificacion   SMALLDATETIME                       NULL,
+    CONSTRAINT PK_FIR_SesionUsuario    PRIMARY KEY (IDSesion),
+    CONSTRAINT UQ_FIR_SesionUsuario_Token UNIQUE (TokenSesion),
+    CONSTRAINT FK_FIR_SesionUsuario_Rol FOREIGN KEY (IDRolSistema)
+        REFERENCES FIR_Maestro (IDMaestro)
+);
+GO
+-- Indice para busqueda rapida por token de sesion
+CREATE UNIQUE INDEX IC_FIR_SesionUsuario_Token
+    ON FIR_SesionUsuario (TokenSesion)
+    WHERE Activa = 1;
+GO
